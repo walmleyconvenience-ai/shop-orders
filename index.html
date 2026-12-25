@@ -71,9 +71,16 @@
       <a id="wa" target="_blank" rel="noopener"><button>Share to WhatsApp</button></a>
     </div>
     <button id="change">Change shop</button>
+    <button id="buy">Orders to buy</button>
   </section>
 
-  <p id="msg" role="alert"></p>
+  <section id="orders" hidden>
+    <button id="refresh">Refresh</button>
+    <div id="olist"></div>
+    <button id="back">Back</button>
+  </section>
+
+  <p id="msg" role="alert" style="position:sticky;bottom:0;background:var(--bg)"></p>
   <button id="out" class="plain" hidden>Log out</button>
 </main>
 
@@ -95,10 +102,10 @@ function show(screen) {
   $('sent').hidden = true;
   $('product').hidden = true;
   $('results').replaceChildren();
-  ['login', 'shops', 'home'].forEach(id => $(id).hidden = id !== screen);
+  ['login', 'shops', 'home', 'orders'].forEach(id => $(id).hidden = id !== screen);
   $('out').hidden = screen === 'login';
   $('msg').textContent = '';
-  if (screen !== 'home') $('title').textContent = 'Shop Orders';
+  if (screen !== 'home' && screen !== 'orders') $('title').textContent = 'Shop Orders';
 }
 
 function pickShop() {
@@ -141,6 +148,7 @@ function openOrder(shop) {
   try { order = JSON.parse(localStorage.getItem('draft_' + shop)); } catch (e) { order = null; }
   order = order || { id: String(Date.now()) + Math.floor(Math.random() * 1000), items: [] };
   $('order').hidden = user.role === 'Buyer';
+  $('buy').hidden = !['Buyer', 'Admin'].includes(user.role);
   drawOrder();
 }
 
@@ -171,6 +179,56 @@ function drawOrder() {
     return box;
   }));
 }
+
+function el(tag, text) {
+  const e = document.createElement(tag);
+  e.textContent = text || '';
+  return e;
+}
+
+async function loadOrders() {
+  const r = await call({ action: 'listOrders', shop: shopName });
+  if (!r) return;
+  if (!r.orders.length) $('msg').textContent = 'No orders for this shop.';
+  $('olist').replaceChildren(...r.orders.map(o => {
+    const box = document.createElement('details');
+    box.open = o.id === openId;
+    box.ontoggle = () => { if (box.open) openId = o.id; };
+    const head = el('summary', `${o.status}: ${o.date}, ${o.by} (${o.items.length} items)`);
+    head.style.cssText = 'background:var(--card);padding:14px;margin-top:12px;border-radius:8px;font-weight:700';
+    box.append(head, ...o.items.map(i => itemRow(o, i)));
+    return box;
+  }));
+}
+
+function itemRow(o, i) {
+  const row = document.createElement('div');
+  const state = i.state ? ` | ${i.state} ${i.bought}` : '';
+  row.append(el('label', `${i.qty} x ${i.unit.toLowerCase()} - ${i.name} ${i.size}${state}`));
+  const qty = el('input');
+  qty.type = 'number';
+  qty.min = 1;
+  qty.value = i.bought || i.qty;
+  qty.setAttribute('aria-label', 'Quantity bought');
+  const mark = (text, value) => {
+    const b = el('button', text);
+    b.onclick = async () => {
+      b.disabled = true;
+      const r = await call({ action: 'markItem', orderId: o.id, barcode: i.barcode, unit: i.unit, state: value, qty: qty.value });
+      if (r) await loadOrders();
+      b.disabled = false;
+    };
+    return b;
+  };
+  row.append(qty, mark('Bought', 'Bought'), mark('Unavailable', 'Unavailable'));
+  if (i.state) row.append(mark('Undo', ''));
+  return row;
+}
+
+let openId = '';
+$('buy').onclick = () => { show('orders'); $('olist').replaceChildren(); loadOrders(); };
+$('refresh').onclick = loadOrders;
+$('back').onclick = () => { show('home'); openOrder(shopName); };
 
 $('add').onclick = () => {
   const qty = parseInt($('qty').value);
