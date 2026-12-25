@@ -11,7 +11,7 @@
   header { background:var(--green); color:#fff; padding:18px 20px; font-size:22px; font-weight:700; }
   main { max-width:420px; margin:0 auto; padding:20px; }
   label { display:block; margin-top:14px; font-weight:600; }
-  input, button { width:100%; font:inherit; padding:14px; border-radius:8px; }
+  select, input, button { width:100%; font:inherit; padding:14px; border-radius:8px; }
   input { border:2px solid #9bb0a7; background:var(--card); }
   button { margin-top:16px; border:0; background:var(--green); color:#fff; font-weight:700; }
   button:disabled { opacity:.6; }
@@ -55,6 +55,20 @@
       <label for="psize">Size</label><input id="psize" placeholder="e.g. 500ml x 24">
       <label for="pfile">Photo</label><input id="pfile" type="file" accept="image/*" capture="environment">
       <button id="save">Save product</button>
+      <div id="adder">
+        <label for="qty">Quantity</label><input id="qty" type="number" min="1" max="999" inputmode="numeric">
+        <label for="unit">Case or single</label><select id="unit"><option>Case</option><option>Single</option></select>
+        <button id="add">Add to order</button>
+      </div>
+    </div>
+    <div id="order">
+      <h2 id="otitle"></h2>
+      <div id="items"></div>
+      <button id="submit">Submit order</button>
+    </div>
+    <div id="sent" hidden>
+      <p>Order saved.</p>
+      <a id="wa" target="_blank" rel="noopener"><button>Share to WhatsApp</button></a>
     </div>
     <button id="change">Change shop</button>
   </section>
@@ -78,6 +92,7 @@ async function api(data) {
 
 function show(screen) {
   stopScan();
+  $('sent').hidden = true;
   $('product').hidden = true;
   $('results').replaceChildren();
   ['login', 'shops', 'home'].forEach(id => $(id).hidden = id !== screen);
@@ -93,7 +108,7 @@ function pickShop() {
     const b = document.createElement('button');
     b.className = 'shop';
     b.textContent = shop;
-    b.onclick = () => { show('home'); $('title').textContent = shop; };
+    b.onclick = () => { show('home'); $('title').textContent = shop; openOrder(shop); };
     return b;
   }));
 }
@@ -118,6 +133,74 @@ $('go').onclick = async () => {
 $('change').onclick = pickShop;
 
 let scanner = null, barcode = '', photo = '';
+let current = null, shopName = '', order = null;
+
+// The unfinished order is kept on this phone, one for each shop
+function openOrder(shop) {
+  shopName = shop;
+  try { order = JSON.parse(localStorage.getItem('draft_' + shop)); } catch (e) { order = null; }
+  order = order || { id: String(Date.now()) + Math.floor(Math.random() * 1000), items: [] };
+  $('order').hidden = user.role === 'Buyer';
+  drawOrder();
+}
+
+function keep() { localStorage.setItem('draft_' + shopName, JSON.stringify(order)); }
+
+function drawOrder() {
+  $('otitle').textContent = 'Your order (' + order.items.length + ')';
+  $('submit').hidden = !order.items.length;
+  $('items').replaceChildren(...order.items.map((item, n) => {
+    const box = document.createElement('div');
+    const name = document.createElement('label');
+    name.textContent = item.name + ' ' + item.size;
+    const qty = document.createElement('input');
+    qty.type = 'number';
+    qty.min = 1;
+    qty.value = item.qty;
+    qty.onchange = () => { item.qty = Math.min(999, Math.max(1, parseInt(qty.value) || 1)); qty.value = item.qty; keep(); };
+    const unit = document.createElement('select');
+    unit.add(new Option('Case'));
+    unit.add(new Option('Single'));
+    unit.value = item.unit;
+    unit.onchange = () => { item.unit = unit.value; keep(); };
+    const remove = document.createElement('button');
+    remove.className = 'plain';
+    remove.textContent = 'Remove';
+    remove.onclick = () => { order.items.splice(n, 1); keep(); drawOrder(); };
+    box.append(name, qty, unit, remove);
+    return box;
+  }));
+}
+
+$('add').onclick = () => {
+  const qty = parseInt($('qty').value);
+  if (!(qty >= 1 && qty <= 999)) { $('msg').textContent = 'Enter a quantity from 1 to 999.'; return; }
+  const unit = $('unit').value;
+  const same = order.items.find(i => i.barcode === current.barcode && i.unit === unit);
+  if (same) same.qty = Math.min(999, same.qty + qty);
+  else order.items.push({ ...current, photo: undefined, qty, unit });
+  keep();
+  drawOrder();
+  $('product').hidden = true;
+  $('sent').hidden = true;
+  $('code').value = '';
+  $('msg').textContent = 'Added to order.';
+};
+
+$('submit').onclick = async () => {
+  $('submit').disabled = true;
+  const shop = shopName, sending = order;
+  const r = await call({ action: 'submitOrder', shop, orderId: sending.id, items: sending.items });
+  if (r) {
+    const lines = sending.items.map(i => `${i.qty} x ${i.unit.toLowerCase()} - ${i.name} ${i.size}`);
+    $('wa').href = 'https://wa.me/?text=' + encodeURIComponent(
+      `Cash & carry order: ${shop}\nFrom: ${user.name}\n\n${lines.join('\n')}`);
+    localStorage.removeItem('draft_' + shop);
+    openOrder(shop);
+    $('sent').hidden = false;
+  }
+  $('submit').disabled = false;
+};
 
 async function stopScan() {
   const s = scanner;
@@ -155,6 +238,10 @@ async function findCode(code) {
   $('preview').hidden = !p.photo;
   $('save').hidden = user.role === 'Buyer';
   $('product').hidden = false;
+  current = r.product;
+  $('qty').value = 1;
+  $('unit').value = 'Case';
+  $('adder').hidden = !current || user.role === 'Buyer';
   $('product').scrollIntoView();
 }
 
@@ -204,7 +291,12 @@ $('pfile').onchange = async () => {
 $('save').onclick = async () => {
   $('save').disabled = true;
   const r = await call({ action: 'saveProduct', barcode, name: $('pname').value, size: $('psize').value, photo });
-  if (r) { $('msg').textContent = 'Product saved.'; photo = ''; }
+  if (r) {
+    $('msg').textContent = 'Product saved.';
+    photo = '';
+    current = { barcode, name: $('pname').value.trim(), size: $('psize').value.trim() };
+    $('adder').hidden = false;
+  }
   $('save').disabled = false;
 };
 
