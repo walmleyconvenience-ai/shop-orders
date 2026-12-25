@@ -39,8 +39,23 @@
   </section>
 
   <section id="home" hidden>
-    <h2>You’re in</h2>
-    <p>Scanning and orders will appear here in the next stages.</p>
+    <button id="scan">Scan barcode</button>
+    <div id="reader"></div>
+    <label for="code">Or type the barcode</label>
+    <input id="code" inputmode="numeric">
+    <button id="find">Find barcode</button>
+    <label for="query">Or search by name</label>
+    <input id="query">
+    <button id="search">Search</button>
+    <div id="results"></div>
+    <div id="product" hidden>
+      <h2 id="ptitle"></h2>
+      <img id="preview" alt="Product photo" hidden style="max-width:100%">
+      <label for="pname">Name</label><input id="pname">
+      <label for="psize">Size</label><input id="psize" placeholder="e.g. 500ml x 24">
+      <label for="pfile">Photo</label><input id="pfile" type="file" accept="image/*" capture="environment">
+      <button id="save">Save product</button>
+    </div>
     <button id="change">Change shop</button>
   </section>
 
@@ -48,6 +63,7 @@
   <button id="out" class="plain" hidden>Log out</button>
 </main>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
 <script>
 // PASTE YOUR APPS SCRIPT WEB APP LINK BETWEEN THE QUOTES
 const API_URL = 'https://script.google.com/macros/s/AKfycbzKeNbX6ove5AJT6ea_3JVGvdw3xA3vMlHst7e0U1yCVimEwkExV4NVCJAkrMmn9oru/exec';
@@ -61,6 +77,9 @@ async function api(data) {
 }
 
 function show(screen) {
+  stopScan();
+  $('product').hidden = true;
+  $('results').replaceChildren();
   ['login', 'shops', 'home'].forEach(id => $(id).hidden = id !== screen);
   $('out').hidden = screen === 'login';
   $('msg').textContent = '';
@@ -97,6 +116,97 @@ $('go').onclick = async () => {
 };
 
 $('change').onclick = pickShop;
+
+let scanner = null, barcode = '', photo = '';
+
+async function stopScan() {
+  const s = scanner;
+  scanner = null;
+  if (s) { try { await s.stop(); s.clear(); } catch (e) {} }
+}
+
+async function call(data) {
+  $('msg').textContent = 'Please wait…';
+  try {
+    const r = await api({ ...data, token: localStorage.getItem('token') });
+    $('msg').textContent = r.ok ? '' : r.error;
+    if (r.loggedOut) { show('login'); $('msg').textContent = r.error; }
+    return r.ok ? r : null;
+  } catch (e) {
+    $('msg').textContent = 'Can’t connect. Check your internet.';
+    return null;
+  }
+}
+
+async function findCode(code) {
+  code = code.trim();
+  $('product').hidden = true;
+  const r = await call({ action: 'find', barcode: code });
+  if (!r) return;
+  const p = r.product || {};
+  barcode = code;
+  photo = '';
+  $('results').replaceChildren();
+  $('ptitle').textContent = r.product ? 'Saved product ' + code : 'New product ' + code;
+  $('pname').value = p.name || '';
+  $('psize').value = p.size || '';
+  $('pfile').value = '';
+  $('preview').src = p.photo || '';
+  $('preview').hidden = !p.photo;
+  $('save').hidden = user.role === 'Buyer';
+  $('product').hidden = false;
+  $('product').scrollIntoView();
+}
+
+$('scan').onclick = async () => {
+  if (scanner) return stopScan();
+  $('msg').textContent = '';
+  try {
+    scanner = new Html5Qrcode('reader');
+    await scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 260, height: 140 } },
+      text => { if (!scanner) return; stopScan(); $('code').value = text; findCode(text); });
+  } catch (e) {
+    scanner = null;
+    $('msg').textContent = 'Camera didn’t start. Allow camera access, or type the barcode.';
+  }
+};
+
+$('find').onclick = () => findCode($('code').value);
+
+$('search').onclick = async () => {
+  const r = await call({ action: 'search', text: $('query').value });
+  if (!r) return;
+  if (!r.list.length) $('msg').textContent = 'No products found.';
+  $('results').replaceChildren(...r.list.map(p => {
+    const b = document.createElement('button');
+    b.textContent = p.name + ' ' + p.size;
+    b.onclick = () => findCode(p.barcode);
+    return b;
+  }));
+};
+
+$('pfile').onchange = async () => {
+  const file = $('pfile').files[0];
+  if (!file) return;
+  const img = new Image();
+  img.src = URL.createObjectURL(file);
+  await img.decode();
+  const scale = Math.min(1, 800 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = img.width * scale;
+  c.height = img.height * scale;
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  photo = c.toDataURL('image/jpeg', 0.8);
+  $('preview').src = photo;
+  $('preview').hidden = false;
+};
+
+$('save').onclick = async () => {
+  $('save').disabled = true;
+  const r = await call({ action: 'saveProduct', barcode, name: $('pname').value, size: $('psize').value, photo });
+  if (r) { $('msg').textContent = 'Product saved.'; photo = ''; }
+  $('save').disabled = false;
+};
 
 $('out').onclick = () => {
   api({ action: 'logout', token: localStorage.getItem('token') }).catch(() => {});
