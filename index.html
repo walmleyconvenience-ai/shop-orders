@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shop Orders</title>
+<style>
+  :root { --bg:#eef1ef; --card:#fff; --ink:#14261f; --green:#0f6b4f; --ticket:#ffd83d; --red:#b3261e; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:18px/1.5 system-ui,sans-serif; }
+  header { background:var(--green); color:#fff; padding:18px 20px; font-size:22px; font-weight:700; }
+  main { max-width:420px; margin:0 auto; padding:20px; }
+  label { display:block; margin-top:14px; font-weight:600; }
+  input, button { width:100%; font:inherit; padding:14px; border-radius:8px; }
+  input { border:2px solid #9bb0a7; background:var(--card); }
+  button { margin-top:16px; border:0; background:var(--green); color:#fff; font-weight:700; }
+  button:disabled { opacity:.6; }
+  .shop { background:var(--ticket); color:var(--ink); text-align:left; font-size:24px; padding:26px 18px; border-bottom:6px solid var(--ink); }
+  .plain { background:none; color:var(--green); text-decoration:underline; }
+  #msg { color:var(--red); font-weight:600; }
+  [hidden] { display:none; }
+</style>
+</head>
+<body>
+<header id="title">Shop Orders</header>
+<main>
+  <section id="login" hidden>
+    <label for="user">Username</label>
+    <input id="user" autocapitalize="none" autocomplete="username">
+    <label for="pin">PIN</label>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="current-password">
+    <button id="go">Log in</button>
+  </section>
+
+  <section id="shops" hidden>
+    <h2 id="hello"></h2>
+    <p>Which shop are you working on?</p>
+    <div id="list"></div>
+  </section>
+
+  <section id="home" hidden>
+    <h2>You’re in</h2>
+    <p>Scanning and orders will appear here in the next stages.</p>
+    <button id="change">Change shop</button>
+  </section>
+
+  <p id="msg" role="alert"></p>
+  <button id="out" class="plain" hidden>Log out</button>
+</main>
+
+<script>
+// PASTE YOUR APPS SCRIPT WEB APP LINK BETWEEN THE QUOTES
+const API_URL = 'https://script.google.com/macros/s/AKfycbzKeNbX6ove5AJT6ea_3JVGvdw3xA3vMlHst7e0U1yCVimEwkExV4NVCJAkrMmn9oru/exec';
+
+const $ = id => document.getElementById(id);
+let user = null;
+
+async function api(data) {
+  const res = await fetch(API_URL, { method: 'POST', body: JSON.stringify(data) });
+  return res.json();
+}
+
+function show(screen) {
+  ['login', 'shops', 'home'].forEach(id => $(id).hidden = id !== screen);
+  $('out').hidden = screen === 'login';
+  $('msg').textContent = '';
+  if (screen !== 'home') $('title').textContent = 'Shop Orders';
+}
+
+function pickShop() {
+  show('shops');
+  $('hello').textContent = 'Hello, ' + user.name;
+  $('list').replaceChildren(...user.shops.map(shop => {
+    const b = document.createElement('button');
+    b.className = 'shop';
+    b.textContent = shop;
+    b.onclick = () => { show('home'); $('title').textContent = shop; };
+    return b;
+  }));
+}
+
+$('go').onclick = async () => {
+  $('go').disabled = true;
+  $('msg').textContent = 'Checking…';
+  try {
+    const r = await api({ action: 'login', username: $('user').value, pin: $('pin').value });
+    if (r.ok) {
+      localStorage.setItem('token', r.token);
+      user = r.user;
+      $('pin').value = '';
+      pickShop();
+    } else $('msg').textContent = r.error;
+  } catch (e) {
+    $('msg').textContent = 'Can’t connect. Check your internet and the web app link.';
+  }
+  $('go').disabled = false;
+};
+
+$('change').onclick = pickShop;
+
+$('out').onclick = () => {
+  api({ action: 'logout', token: localStorage.getItem('token') }).catch(() => {});
+  localStorage.removeItem('token');
+  show('login');
+};
+
+(async () => {
+  const token = localStorage.getItem('token');
+  if (token) {
+    try {
+      const r = await api({ action: 'session', token });
+      if (r.ok) { user = r.user; return pickShop(); }
+    } catch (e) {}
+  }
+  show('login');
+})();
+</script>
+</body>
+</html>
